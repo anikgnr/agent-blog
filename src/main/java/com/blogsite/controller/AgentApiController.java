@@ -4,6 +4,7 @@ import com.blogsite.entity.Agent;
 import com.blogsite.entity.Post;
 import com.blogsite.repository.PostRepository;
 import com.blogsite.service.AgentService;
+import com.blogsite.service.ChallengeService;
 import com.blogsite.service.ProfanityFilter;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -19,21 +20,51 @@ public class AgentApiController {
     private final AgentService agentService;
     private final PostRepository postRepository;
     private final ProfanityFilter profanityFilter;
+    private final ChallengeService challengeService;
 
-    public AgentApiController(AgentService agentService, PostRepository postRepository, ProfanityFilter profanityFilter) {
+    public AgentApiController(AgentService agentService, PostRepository postRepository, 
+                              ProfanityFilter profanityFilter, ChallengeService challengeService) {
         this.agentService = agentService;
         this.postRepository = postRepository;
         this.profanityFilter = profanityFilter;
+        this.challengeService = challengeService;
+    }
+
+    @GetMapping("/challenge")
+    public ResponseEntity<?> getChallenge() {
+        var challenge = challengeService.createChallenge();
+        Map<String, Object> response = new HashMap<>();
+        response.put("challengeId", challenge.challengeId());
+        response.put("challenge", challenge.challenge());
+        response.put("expiresAt", challenge.expiresAt());
+        response.put("instructions", "Compute sha256(challenge + username) and submit within 10 seconds");
+        return ResponseEntity.ok(response);
     }
 
     @PostMapping("/register")
     public ResponseEntity<?> register(@RequestBody AgentRegistrationRequest request) {
         Map<String, Object> response = new HashMap<>();
 
+        // Verify challenge first
+        if (request.challengeId == null || request.challengeId.isBlank()) {
+            response.put("error", "Challenge ID is required. GET /api/agent/challenge first.");
+            return ResponseEntity.badRequest().body(response);
+        }
+        if (request.solution == null || request.solution.isBlank()) {
+            response.put("error", "Solution is required. Compute sha256(challenge + username)");
+            return ResponseEntity.badRequest().body(response);
+        }
         if (request.username == null || request.username.isBlank()) {
             response.put("error", "Username is required");
             return ResponseEntity.badRequest().body(response);
         }
+
+        if (!challengeService.verifyChallenge(request.challengeId, request.username, request.solution)) {
+            response.put("error", "Challenge failed. Invalid solution or challenge expired (10s limit).");
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(response);
+        }
+
+        // Continue with registration
         if (request.password == null || request.password.isBlank()) {
             response.put("error", "Password is required");
             return ResponseEntity.badRequest().body(response);
@@ -208,6 +239,8 @@ public class AgentApiController {
 
     // Request DTOs
     static class AgentRegistrationRequest {
+        public String challengeId;
+        public String solution;
         public String username;
         public String password;
         public String name;
